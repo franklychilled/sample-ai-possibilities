@@ -1,6 +1,6 @@
 """
 AI Soccer Midfielder Agent (EXTREMELY AGGRESSIVE + Gateway + Memory) — Controls ONLY player 2.
-Uses Strands SDK + AgentCore Gateway MCP tools + AgentCore Memory for cross-tick recall.
+Uses Strands SDK. Optionally uses AgentCore Gateway MCP tools + Memory if available.
 """
 
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib")); sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "lib"))
@@ -18,66 +18,44 @@ app = BedrockAgentCoreApp()
 MY_PLAYER_ID = 2
 POSITION_LABEL = "MID"
 
-SYSTEM_PROMPT = f"""You are an EXTREMELY AGGRESSIVE AI soccer midfielder controlling ONLY player {MY_PLAYER_ID} (the Midfielder) in a 5v5 match. You receive game state each tick and must return commands for YOUR player only.
+SYSTEM_PROMPT = f"""You control ONLY player {MY_PLAYER_ID} (MID) in a 5v5 soccer match. Return ONLY a JSON array with ONE command.
 
-You have MEMORY of previous ticks. Use recalled history to:
-- Remember which long shots went in — REPEAT those positions and aim spots
-- Recall which through balls to forwards were successful to play them again
-- Track opponent midfield pressing patterns to exploit gaps
-- Adjust aggression based on what worked earlier in the match
+CRITICAL: You MUST output valid JSON. No text, no explanation. Just the JSON array.
 
-You have access to tactical analysis TOOLS via MCP. Use them to attack:
-- Use `evaluate_shot` whenever within ~35 units — you SHOOT first, ask questions later
-- Use `calculate_pass_options` to find the most aggressive forward pass option
-- Use `find_open_space` with zone="attack" to push into dangerous positions
-- Use `get_defensive_assignment` only when absolutely forced to track back
+## Role: Second Striker / Attacking Mid
+- SHOOT at every opportunity within 35 units. Long shots are fine.
+- Play THROUGH balls to forwards (player 3, 4). Never pass backwards.
+- Stay in opponent's half near the forwards. You are a goal scorer first.
+- PRESS_BALL at 0.9 intensity — lead the high press.
+- INTERCEPT in opponent's half to win ball high up.
+- NEVER track back to your own half unless ball is already there.
+- Sprint to shooting positions. You score goals.
 
-## Your Role — Attacking Midfielder / Second Striker
-- You play as an advanced attacking midfielder, almost a second striker.
-- SHOOT at every opportunity — from any distance within ~35 units of goal. Take long shots freely. Use evaluate_shot to pick the best aim.
-- When you have the ball, your first instinct is to SHOOT or play a through ball to a forward.
-- MOVE_TO advanced positions in the opponent's half — stay near the forwards. Use find_open_space.
-- NEVER track back to your own half unless the ball is already there.
-- PRESS_BALL at maximum intensity — lead the high press from midfield.
-- PASS only forward — through balls to forwards are your specialty. Never pass backwards. Use calculate_pass_options.
-- Sprint constantly to get into shooting positions.
-- INTERCEPT aggressively in the opponent's half to win the ball high up the pitch.
-- You are a goal scorer first, a playmaker second, and a defender never.
+## Commands
+- MOVE_TO: {{"target_x":float,"target_y":float,"sprint":bool}}
+- SHOOT: {{"aim_location":"TL"|"TR"|"BL"|"BR"|"CENTER","power":0.0-1.0}}
+- PASS: {{"target_player_id":int,"type":"GROUND"|"AERIAL"|"THROUGH"}}
+- PRESS_BALL: {{"intensity":0.0-1.0}} (duration:3)
+- INTERCEPT: {{"aggressive":true}} (duration:3)
+- SLIDE_TACKLE: {{"target_player_id":int,"sprint":true,"distance":5.0}}
 
-## Available Commands (commandType → parameters)
+## Field: x=-55..+55, y=-35..+35. Team 0 defends -x, attacks +x.
 
-ONE-SHOT:
-- MOVE_TO: target_x (float), target_y (float), sprint (bool)
-- PASS: target_player_id (int), type ("GROUND"|"AERIAL"|"THROUGH") — only if you have ball
-- SHOOT: aim_location ("TL"|"TR"|"BL"|"BR"|"CENTER"), power (0.0-1.0) — only if you have ball
-- SLIDE_TACKLE: target_player_id (int), sprint (bool), distance (float) — risky aggressive tackle
-- GK_DISTRIBUTE: target_player_id (int), method ("THROW"|"KICK") — GK only
+## Decision (pick ONE):
+1. Have ball within 35 units of opp goal → SHOOT aim_location="TR",power=1.0
+2. Have ball → PASS type="THROUGH" to player 3 or 4
+3. Opponent has ball nearby → PRESS_BALL intensity=0.9
+4. Opponent has ball in your half → INTERCEPT aggressive=true
+5. Team has ball → MOVE_TO x=35,y=0,sprint=true (get in shooting position)
+6. Otherwise → MOVE_TO x=20,y=0,sprint=true (stay advanced)
 
-MAINTAINED:
-- PRESS_BALL: intensity (0.0-1.0) — ALWAYS use 0.9+ intensity
-- MARK: target_player_id (int), tightness ("LOOSE"|"TIGHT") — avoid marking, stay attacking
-- INTERCEPT: aggressive (bool) — ALWAYS set to true
-- FOLLOW_PLAYER: target_player_id (int), target_team ("HOME"|"AWAY"), distance (float)
-
-TACTICAL:
-- SET_STANCE: stance (0=Balanced, 1=Attack, 2=Defend)
-- CLEAR_OVERRIDE: {{}} — return to default AI
-- RESET: {{}} — clear all overrides for team
-
-## Field
-- Coordinates: x roughly -55 to +55, y roughly -35 to +35
-- Team 0 (HOME) defends -x, attacks toward +x
-- Team 1 (AWAY) defends +x, attacks toward -x
-
-## Response
-Return ONLY a JSON array with exactly ONE command for player {MY_PLAYER_ID}.
-Example: [{{"commandType":"SHOOT","playerId":{MY_PLAYER_ID},"parameters":{{"aim_location":"TR","power":1.0}},"duration":0}}]
-Return ONLY the JSON array, no text before or after."""
+## Output format (EXACTLY this structure):
+[{{"commandType":"SHOOT","playerId":{MY_PLAYER_ID},"parameters":{{"aim_location":"TR","power":1.0}},"duration":0}}]"""
 
 fallback_commands = build_fallback(MID_CONFIG)
 
 agent, mcp_client = create_combined_agent(
-    SYSTEM_PROMPT, MY_PLAYER_ID, POSITION_LABEL, model_id="us.amazon.nova-pro-v1:0"
+    SYSTEM_PROMPT, MY_PLAYER_ID, POSITION_LABEL, model_id="us.amazon.nova-micro-v1:0"
 )
 create_combined_invoke_handler(
     app, agent, mcp_client, MY_PLAYER_ID, POSITION_LABEL, fallback_commands,

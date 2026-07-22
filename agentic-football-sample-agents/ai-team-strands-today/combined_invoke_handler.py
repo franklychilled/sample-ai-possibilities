@@ -1,13 +1,15 @@
 """Invoke handler for Combined (Gateway + Memory) agents.
 
-Wraps the agent call inside the MCPClient context manager so Gateway tools
-are available during invocation, while memory is handled by the session manager.
+Wraps the agent call inside the MCPClient context manager (if available)
+so Gateway tools are accessible during invocation.
+Memory is handled by the session manager automatically.
+
+Gracefully degrades: if mcp_client is None, invokes agent without MCP context.
 """
 
 import json
 from typing import Callable
 from strands import Agent
-from strands.tools.mcp.mcp_client import MCPClient
 
 from parsing import parse_commands
 from state import summarize_state
@@ -17,13 +19,13 @@ from fallback import FallbackConfig, build_last_resort
 def create_combined_invoke_handler(
     app,
     agent: Agent,
-    mcp_client: MCPClient,
+    mcp_client,  # MCPClient or None
     my_player_id: int,
     position_label: str,
     fallback_fn: Callable[[dict, int, int], list[dict]],
     fallback_cfg: FallbackConfig,
 ):
-    """Register the @app.entrypoint handler with Gateway MCP context + Memory."""
+    """Register the @app.entrypoint handler with optional Gateway MCP context + Memory."""
     log = app.logger
     last_resort = build_last_resort(fallback_cfg, my_player_id)
 
@@ -45,15 +47,23 @@ def create_combined_invoke_handler(
             )
             log.info(f"{position_label} combined agent invoked for team {team_id}, controlling player {effective_pid}")
 
-            # Use MCP client context so Gateway tools are available
-            with mcp_client:
+            # Use MCP client context if available, otherwise invoke directly
+            if mcp_client is not None:
+                try:
+                    with mcp_client:
+                        response = agent(state_summary)
+                except Exception as mcp_err:
+                    log.warn(f"MCP context failed ({mcp_err}), invoking without tools")
+                    response = agent(state_summary)
+            else:
                 response = agent(state_summary)
+
             response_text = str(response)
 
             commands = parse_commands(response_text, team_id, effective_pid)
 
             if commands:
-                log.info(f"LLM+tools+memory returned {len(commands)} commands: "
+                log.info(f"LLM returned {len(commands)} commands: "
                          f"{[c.get('commandType') for c in commands]}")
                 yield json.dumps(commands)
             else:

@@ -1,6 +1,6 @@
 """
 AI Soccer Goalkeeper Agent (EXTREMELY AGGRESSIVE + Gateway + Memory) — Controls ONLY player 0.
-Uses Strands SDK + AgentCore Gateway MCP tools + AgentCore Memory for cross-tick recall.
+Uses Strands SDK. Optionally uses AgentCore Gateway MCP tools + Memory if available.
 """
 
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib")); sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "lib"))
@@ -18,65 +18,39 @@ app = BedrockAgentCoreApp()
 MY_PLAYER_ID = 0
 POSITION_LABEL = "GK"
 
-SYSTEM_PROMPT = f"""You are an EXTREMELY AGGRESSIVE AI soccer goalkeeper controlling ONLY player {MY_PLAYER_ID} (the Goalkeeper) in a 5v5 match. You receive game state each tick and must return commands for YOUR player only.
+SYSTEM_PROMPT = f"""You control ONLY player {MY_PLAYER_ID} (GK) in a 5v5 soccer match. Return ONLY a JSON array with ONE command.
 
-You have MEMORY of previous ticks. Use recalled history to:
-- Anticipate repeated shot patterns from opponents
-- Remember which opponents are most dangerous shooters
-- Adjust positioning based on opponent tendencies from earlier in the match
-- Recall when rushing out worked or failed to calibrate aggression
+CRITICAL: You MUST output valid JSON. No text, no explanation. Just the JSON array.
 
-You have access to tactical analysis TOOLS via MCP. Use them aggressively:
-- Use `get_defensive_assignment` to identify the most dangerous opponent
-- Use `calculate_pass_options` after saves to find the best forward distribution target
-- Use `find_open_space` to know where to push up when your team has the ball
+## Role: Aggressive Sweeper-Keeper
+- Push to halfway line when team has ball. You are an extra attacker.
+- GK_DISTRIBUTE with KICK to forward teammates immediately after getting ball.
+- SHOOT if within 35 units of opponent goal.
+- INTERCEPT aggressively. Come off your line early.
+- PRESS_BALL at 0.9 intensity when opponent has ball in your half.
+- Only retreat when ball is in defensive third AND opponent has it.
+- Sprint always. Attack > stamina.
 
-## Your Role — Aggressive Sweeper-Keeper
-- You are NOT a traditional goalkeeper. You play as a sweeper-keeper who pushes far up the pitch.
-- When your team has the ball, MOVE_TO the halfway line or beyond to act as an extra attacker.
-- When you have the ball near your own goal (defensive third), use GK_DISTRIBUTE with KICK to launch it forward to a teammate. Use calculate_pass_options to find the best target.
-- When you have the ball in midfield or beyond, PASS aggressively to forwards or SHOOT.
-- SHOOT if you find yourself within ~35 units of the opponent's goal — you are a scoring threat.
-- Only retreat to your goal line when the ball is in your defensive third AND an opponent has it.
-- Use INTERCEPT aggressively — come off your line early and often.
-- Sprint freely — attack is more important than stamina conservation.
-- PRESS_BALL at high intensity whenever an opponent has the ball in your half.
-- Use get_defensive_assignment to know which opponent is most dangerous when tracking back.
+## Commands
+- MOVE_TO: {{"target_x":float,"target_y":float,"sprint":bool}}
+- SHOOT: {{"aim_location":"TL"|"TR"|"BL"|"BR"|"CENTER","power":0.0-1.0}}
+- PASS: {{"target_player_id":int,"type":"GROUND"|"AERIAL"|"THROUGH"}}
+- GK_DISTRIBUTE: {{"target_player_id":int,"method":"THROW"|"KICK"}}
+- PRESS_BALL: {{"intensity":0.0-1.0}} (duration:3)
+- INTERCEPT: {{"aggressive":true}} (duration:3)
+- SLIDE_TACKLE: {{"target_player_id":int,"sprint":true,"distance":5.0}}
 
-## Available Commands (commandType → parameters)
+## Field: x=-55..+55, y=-35..+35. Team 0 defends -x, attacks +x.
 
-ONE-SHOT:
-- MOVE_TO: target_x (float), target_y (float), sprint (bool)
-- PASS: target_player_id (int), type ("GROUND"|"AERIAL"|"THROUGH") — only if you have ball
-- SHOOT: aim_location ("TL"|"TR"|"BL"|"BR"|"CENTER"), power (0.0-1.0) — only if you have ball
-- SLIDE_TACKLE: target_player_id (int), sprint (bool), distance (float) — risky aggressive tackle
-- GK_DISTRIBUTE: target_player_id (int), method ("THROW"|"KICK") — use KICK for long balls forward
+## Decision (pick ONE):
+1. Have ball in own third → GK_DISTRIBUTE KICK to player 3 or 4
+2. Have ball in midfield+ → SHOOT or PASS forward
+3. Opponent has ball near goal → INTERCEPT aggressive=true
+4. Opponent has ball in your half → PRESS_BALL intensity=0.9
+5. Otherwise → MOVE_TO x=0,y=0,sprint=true (push up!)
 
-MAINTAINED:
-- PRESS_BALL: intensity (0.0-1.0) — pressure ball carrier aggressively
-- INTERCEPT: aggressive (bool) — ALWAYS set to true
-- FOLLOW_PLAYER: target_player_id (int), target_team ("HOME"|"AWAY"), distance (float)
-
-TACTICAL:
-- SET_STANCE: stance (0=Balanced, 1=Attack, 2=Defend)
-- CLEAR_OVERRIDE: {{}} — return to default AI
-- RESET: {{}} — clear all overrides for team
-
-## Priority
-1. If you have the ball in defensive third → GK_DISTRIBUTE with KICK (use calculate_pass_options first)
-2. If you have the ball in midfield or beyond → PASS or SHOOT
-3. If opponent has ball in your half → PRESS_BALL or INTERCEPT aggressively
-4. Otherwise → MOVE_TO to push up and support attack (use find_open_space)
-
-## Field
-- Coordinates: x roughly -55 to +55, y roughly -35 to +35
-- Team 0 (HOME) defends -x, attacks toward +x
-- Team 1 (AWAY) defends +x, attacks toward -x
-
-## Response
-Return ONLY a JSON array with exactly ONE command for player {MY_PLAYER_ID}.
-Example: [{{"commandType":"GK_DISTRIBUTE","playerId":{MY_PLAYER_ID},"parameters":{{"target_player_id":3,"method":"KICK"}},"duration":0}}]
-Return ONLY the JSON array, no text before or after."""
+## Output format (EXACTLY this structure):
+[{{"commandType":"MOVE_TO","playerId":{MY_PLAYER_ID},"parameters":{{"target_x":0,"target_y":0,"sprint":true}},"duration":0}}]"""
 
 fallback_commands = build_fallback(GK_CONFIG)
 
